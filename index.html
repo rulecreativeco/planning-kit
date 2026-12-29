@@ -203,6 +203,8 @@ pre.sum{white-space:pre-wrap;word-break:break-word;font-family:var(--mono);font-
     <button class="tab" role="tab" data-tab="send">Send to us</button>
   </nav>
 
+  <div class="note sun" id="notSent" style="margin-bottom:20px;display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;justify-content:space-between"><span><strong>Not sent yet.</strong> When you're done, email your plan to us from the last tab.</span><button class="btn small" data-go="send">Go to the last step</button></div>
+
   <!-- START -->
   <section id="p-start" data-panel="start">
     <div class="split">
@@ -220,6 +222,8 @@ pre.sum{white-space:pre-wrap;word-break:break-word;font-family:var(--mono);font-
         <div class="row2" id="customLoc" hidden>
           <div class="fld"><label for="b-lat">Latitude</label><input type="number" step="0.01" id="b-lat" data-k="basics.lat" placeholder="45.00"></div>
           <div class="fld"><label for="b-lon">Longitude</label><input type="number" step="0.01" id="b-lon" data-k="basics.lon" placeholder="-93.00"></div>
+          <div class="fld" style="grid-column:1/-1"><label for="b-tz">Time zone at your venue</label><select id="b-tz" data-k="basics.tz">
+            <option value="America/Chicago">Central (Minnesota)</option><option value="America/New_York">Eastern</option><option value="America/Denver">Mountain (Colorado, Montana)</option><option value="America/Phoenix">Arizona</option><option value="America/Los_Angeles">Pacific</option><option value="Pacific/Honolulu">Hawaii</option><option value="America/Cancun">Cancún, Mexico</option></select></div>
         </div>
         <div class="fld"><label for="b-sun">Already know your sunset time? (optional)</label><input type="time" id="b-sun" data-k="basics.sunset"><span class="hint">Leave blank and we'll calculate it.</span></div>
       </div>
@@ -466,8 +470,9 @@ pre.sum{white-space:pre-wrap;word-break:break-word;font-family:var(--mono);font-
   <section id="p-send" data-panel="send" hidden>
     <div class="sect-head">
       <h2>Send it to us</h2>
-      <p>This page doesn't send anything on its own. Download your plan as a PDF or copy it, then email it to us.</p>
+      <p><b>We don't have your plan yet!</b> This page can't send it for you, so the last step is emailing it to us. Download the PDF, then attach it to an email.</p>
     </div>
+    <div id="missing" style="margin-bottom:20px"></div>
     <div class="split">
       <div class="panel" id="sendPanel">
         <div class="fld"><span class="lab">1. Save your plan</span>
@@ -508,13 +513,29 @@ const SHOTS = [
 ];
 const sideDefault = () => ({status:"together",p1:"",p2:"",s1:"",s2:"",sibs:"",grand:"",seat:false,extended:true,extras:""});
 const DEFAULTS = {
-  basics:{a:"",b:"",date:"",loc:"minneapolis",lat:"",lon:"",sunset:""},
+  basics:{a:"",b:"",date:"",loc:"minneapolis",lat:"",lon:"",tz:"America/Chicago",sunset:""},
   tl:{ceremony:"16:00",cerLen:"30",pkg:"8",pkgOther:"9",firstLook:"yes",party:"large",prepSame:"yes",prepTravel:"20",recSame:"yes",recTravel:"15",cocktail:"60",photoLoc:"prep",extraFirstLook:true,receiving:false,social:"join",awayMins:"30",awayNote:"",firstDance:"parents",dinnerMode:"suggest",dinnerTime:"18:00",extraUse:{portraits:true,loc:false,wp:true,gr:true},recEnd:"23:00",sendoff:true,toss:false,notes:""},
   fam:{sides:[sideDefault(),sideDefault()],wrangler:"",custom:[],hidden:[]},
   shots:{must:{},moments:"",people:""},
   quiz:{q1:"",q2:"",q3:"",q4:"",q5:"",q6:""},
-  cer:{goal:"reception",earliest:"",latest:""}
+  cer:{goal:"reception",earliest:"",latest:""},
+  touched:{}
 };
+// Questions that start with a guess. We flag any the couple hasn't answered.
+const KEYQ = [
+  {k:"tl.ceremony", id:"t-cer", q:"Ceremony start time", v:() => fmt(toMin(S.tl.ceremony) ?? 960)},
+  {k:"tl.cerLen", id:"t-len", q:"Ceremony length", v:() => dur(+S.tl.cerLen)},
+  {k:"tl.pkg", name:"pkg", q:"Hours of photography coverage", v:() => (S.tl.pkg === "other" ? S.tl.pkgOther : S.tl.pkg) + " hours"},
+  {k:"tl.firstLook", name:"fl", q:"First look", v:() => S.tl.firstLook === "yes" ? "Yes" : "No"},
+  {k:"tl.party", name:"wp", q:"Wedding party size", v:() => S.tl.party === "small" ? "Up to 4 per side" : "5 or more per side"},
+  {k:"tl.prepSame", name:"prep", q:"Where you're getting ready", v:() => S.tl.prepSame === "yes" ? "At the ceremony venue" : "Somewhere else"},
+  {k:"tl.recSame", name:"rec", q:"Reception at the same venue", v:() => S.tl.recSame === "yes" ? "Yes" : "No"},
+  {k:"tl.recEnd", id:"t-end", q:"Reception end time", v:() => fmt(toMin(S.tl.recEnd) ?? 1380)},
+  {k:"tl.dinnerMode", name:"dm", q:"Dinner time", v:() => S.tl.dinnerMode === "set" ? "Already set" : "Suggested for you"},
+  {k:"tl.sendoff", id:"t-so", q:"Send-off", v:() => S.tl.sendoff ? "Yes" : "No"}
+];
+const basicsMissing = () => [!S.basics.a.trim() && "Your name", !S.basics.b.trim() && "Your partner's name", !S.basics.date && "Wedding date"].filter(Boolean);
+const unanswered = () => KEYQ.filter(x => !S.touched[x.k]);
 const EXAMPLE_DATE = "2027-06-12";
 const KEY = "wedding-planner-v1";
 
@@ -533,6 +554,8 @@ if (!Array.isArray(S.fam.sides) || S.fam.sides.length < 2) S.fam.sides = [sideDe
 S.fam.sides = S.fam.sides.map(s => merge(sideDefault(), s));
 let saveTimer;
 function save(){ clearTimeout(saveTimer); saveTimer = setTimeout(()=>{ try{ localStorage.setItem(KEY, JSON.stringify(S)); }catch(e){} }, 250); }
+
+window.addEventListener("pagehide", () => { try{ localStorage.setItem(KEY, JSON.stringify(S)); }catch(e){} });
 
 /* ===== Helpers ===== */
 const $ = s => document.querySelector(s);
@@ -576,7 +599,7 @@ function place(){
   const c = CITIES.find(x => x[0] === S.basics.loc) || CITIES[0];
   if (c[0] === "custom"){
     const lat = parseFloat(S.basics.lat), lon = parseFloat(S.basics.lon);
-    if (isFinite(lat) && isFinite(lon)) return {label:"your venue", lat, lon, tz: Intl.DateTimeFormat().resolvedOptions().timeZone};
+    if (isFinite(lat) && isFinite(lon)) return {label:"your venue", lat, lon, tz: S.basics.tz || "America/Chicago"};
     return {label: CITIES[0][1] + " (enter coordinates for yours)", lat:CITIES[0][2], lon:CITIES[0][3], tz:"America/Chicago", fallback:true};
   }
   return {label:c[1], lat:c[2], lon:c[3], tz:"America/Chicago"};
@@ -720,7 +743,8 @@ function coreTimeline(tl, L, bonus){
   // ---- Coverage: end ~30 min into open dancing; leftover hours go to the start of the day ----
   const pkgMin = pkg*60;
   let idealEnd = Math.min(danceS + 30, Math.max(danceS, recEnd));
-  const gEnd = !sunPlaced && sunsetS != null && sunsetS >= cerEnd ? sunsetS + SUN + 5 : null;
+  const sunBuf = tl.sendoff ? 10 : 5; // leaves room for the faux send-off after sunset photos
+  const gEnd = !sunPlaced && sunsetS != null && sunsetS >= cerEnd ? sunsetS + SUN + sunBuf : null;
   if (gEnd && gEnd > idealEnd) idealEnd = Math.min(gEnd, Math.max(idealEnd, gr + pkgMin));
   idealEnd = Math.min(Math.ceil(idealEnd / 5) * 5, Math.max(idealEnd, gr + pkgMin));
   const needed = idealEnd - gr;
@@ -741,17 +765,29 @@ function coreTimeline(tl, L, bonus){
   // ---- Sunset ----
   if (L.sunset != null){
     if (!sunPlaced){
-      const gS = Math.max(L.sunset - 65, Math.min(sunsetS, covEnd - SUN - 5));
+      const latestS = covEnd - SUN - sunBuf;
+      const lowS = L.sunset - (tl.sendoff ? 80 : 65);
+      let gS = Math.max(lowS, Math.min(sunsetS, latestS));
+      // Slide sunset photos to the closest opening so they never land on a big reception moment.
+      const busy = items.filter(i => i.len && ((i.lane === "guests" && /entrance|dance &|Parent dances|Speeches|Cake/.test(i.title)) || (i.lane === "you" && i.kind !== "photo")));
+      const free = s => !busy.some(i => i.start < s + SUN + (/entrance/i.test(i.title) ? 5 : 0) && i.start + i.len > s);
+      if (gS >= cerEnd && gS + SUN <= covEnd && !free(gS)){
+        let best = null;
+        for (let s = Math.ceil(Math.max(lowS, cerEnd) / 5) * 5; s <= Math.min(L.sunset + 5, latestS); s += 5) if (free(s) && (best == null || Math.abs(s - sunsetS) < Math.abs(best - sunsetS))) best = s;
+        if (best != null) gS = best;
+      }
       const photoBlock = items.find(i => i.lane === "you" && i.kind === "photo" && i.len && i.start < gS + SUN && i.start + i.len > gS);
       if (gS >= cerEnd && gS + SUN <= covEnd && photoBlock){
         photoBlock.tip += " Sunset light falls during this block, so we'll use it.";
       } else if (gS >= cerEnd && gS + SUN <= covEnd){
         const clash = items.filter(i => i.lane === "guests" && /entrance|dance &|Parent dances|Speeches|Cake/.test(i.title) && i.start < gS + SUN && i.start + i.len > gS);
-        add(gS, SUN, "Sunset photos", "light", "We'll steal you away for 10 to 15 minutes. This is the warmest, softest light of the whole day." + (clash.length ? " It lines up with " + clash.map(c=>c.title.toLowerCase()).join(" and ") + ", so we'll go right after." : ""));
+        const tossItem = items.find(i => /garter toss/.test(i.title));
+        if (tossItem && tossItem.start < gS + SUN && tossItem.start + tossItem.len > gS) tossItem.start = gS >= danceS + 10 ? danceS : gS + SUN;
+        add(gS, SUN, "Sunset photos", "light", "We'll steal you away for 10 to 15 minutes. This is the warmest, softest light of the whole day." + (clash.length ? " It lines up with " + clash.map(c=>c.title.toLowerCase()).join(" and ") + ", so let's find the best few minutes together." : ""));
       } else if (gS < cerEnd){
         if (FL && flS != null && L.sunset > flS && L.sunset <= C) warn.push({t:"sun", h:"Golden hour lands during your portraits", b:"Sunset is at " + fmt(L.sunset) + ", so your first-look portraits will catch the late-day glow."});
         else warn.push({t:"sun", h:"Sunset (" + fmt(L.sunset) + ") is before your ceremony ends", b:"We'll plan quick night portraits during the reception instead. Moving your ceremony earlier would let us catch golden light."});
-        const nS = D + 70;
+        const nS = danceS;
         if (nS + 10 <= covEnd) add(nS, 10, "Night portraits", "light", "Ten minutes outside with off-camera flash. Dramatic, quick, and worth it.");
       } else {
         const short = Math.ceil((sunsetS + SUN + 5 - covEnd) / 30) * 30;
@@ -763,7 +799,11 @@ function coreTimeline(tl, L, bonus){
   // ---- Send-off & end ----
   if (tl.sendoff){
     if (recEnd <= covEnd) add(recEnd - 10, 10, "Send-off", "event", "Hand out sparklers or bubbles 10 minutes early and have someone ready with a lighter.", "guests");
-    else if (covEnd - danceS >= 10) add(covEnd - 10, 10, "Faux send-off", "event", "Your real exit is after we leave, so we'll stage one right before we go. Same photos, while everyone's still here.", "guests");
+    else if (covEnd - danceS >= 10){
+      const sp = items.find(i => i.title === "Sunset photos" && i.start < covEnd && i.start + i.len > covEnd - 10);
+      const fs = sp ? sp.start - 10 : covEnd - 10;
+      if (fs >= danceS) add(fs, 10, "Faux send-off", "event", "Your real exit is after we leave, so we'll stage one right before we go. Same photos, while everyone's still here.", "guests");
+    }
   }
   add(covEnd, 0, "Photography coverage ends", "end", "", "you");
   if (covStart < 360) warn.push({t:"warn", h:"That's an early start", b:"Getting ready coverage would start at " + fmt(covStart) + "."});
@@ -991,6 +1031,7 @@ function summaryText(){
   out.push("Sunset: " + (L.sunset != null ? fmt(L.sunset) : "n/a") + (L.manual ? " (entered)" : ""));
   out.push("Dinner: " + fmt(T.D) + (S.tl.dinnerMode === "set" ? " (our set time)" : " (suggested)"));
   const qr = quizResult(); if (qr.done) out.push("First look quiz: " + qr.verdict);
+  const un = unanswered(); if (un.length) out.push("NOT ANSWERED, planner's guess: " + un.map(x => x.q + " (" + x.v() + ")").join("; "));
   out.push("", "TIMELINE");
   T.items.forEach(i => out.push(fmt(i.start).padStart(8) + "  " + i.title + (i.len ? " (" + dur(i.len) + ")" : "") + (i.start >= T.covEnd && i.kind !== "end" ? " [after coverage]" : "")));
   T.warn.forEach(w => out.push("  ! " + w.h));
@@ -1001,11 +1042,25 @@ function summaryText(){
   fam.forEach(g => { if (g.sec !== sec){ sec = g.sec; out.push("-- " + sec); } n++; out.push(String(n).padStart(2," ") + ". " + g.title + (g.who ? " (" + g.who + ")" : "") + (g.note ? " [" + g.note + "]" : "")); });
   return out.join("\n");
 }
+function mailLink(to){
+  const who = S.basics.a.trim() && S.basics.b.trim() ? couple() : "";
+  const sub = "Our wedding plan" + (who ? ": " + who : "") + (S.basics.date ? ", " + prettyDate(S.basics.date) : "");
+  return "mailto:" + to + "?subject=" + encodeURIComponent(sub) + "&body=" + encodeURIComponent("Hi Samantha!\r\n\r\nOur wedding plan PDF is attached.\r\n\r\n");
+}
+function renderMissing(){
+  const b = basicsMissing(), u = unanswered();
+  if (!b.length && !u.length){ $("#missing").innerHTML = `<div class="note good"><strong>Everything is answered!</strong><span>Your plan is ready to email.</span></div>`; return; }
+  let h = `<div class="panel" style="gap:12px"><h3>Double-check these first</h3>`;
+  if (b.length) h += `<span>Still blank: <b>${b.map(esc).join(", ")}</b>. <button class="btn small" data-go="start">Fill in the basics</button></span>`;
+  if (u.length) h += `<span class="hint" style="font-size:14px">We filled in a guess for these. Tell us if it's right, or change it.</span>` + u.map(x => `<div style="display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;justify-content:space-between;border-top:1px solid var(--line);padding-top:10px"><span>${esc(x.q)}: <b>${esc(x.v())}</b></span><span class="chips"><button class="btn small" data-okq="${x.k}" aria-label="${esc(x.q)}: that's right">That's right</button><button class="btn small ghost" data-fixq="${x.k}" aria-label="Change ${esc(x.q)}">Change</button></span></div>`).join("");
+  $("#missing").innerHTML = h + `</div>`;
+}
 function renderSend(){
+  renderMissing();
   $("#summary").textContent = summaryText();
   const e = STUDIO.email.trim();
   $("#emailTo").innerHTML = e
-    ? `<div class="chips" style="align-items:center"><span class="addr" id="addr">${esc(e)}</span><button class="btn small" id="copyAddr">Copy address</button></div><span class="hint">Attach your PDF, or paste the copied text into the email.</span>`
+    ? `<div class="chips" style="align-items:center"><span class="addr" id="addr">${esc(e)}</span><button class="btn small" id="copyAddr">Copy address</button></div><div class="chips" style="margin:8px 0"><a class="btn primary" style="text-decoration:none" target="_blank" rel="noopener" href="${esc(mailLink(e))}">Start the email</a></div><span class="hint">This opens your email app with our address filled in. <b>You still need to attach your PDF</b> (check your Downloads) and press send. If nothing opens, copy our address instead.</span>`
     : `<span class="hint">Send your PDF or copied text to the email address your photographer gave you.</span>`;
 }
 function renderMisc(){
@@ -1176,6 +1231,7 @@ const TABS = ["start","firstlook","ceremony","timeline","family","light","tips",
 function show(tab){
   if (!TABS.includes(tab)) tab = "start";
   document.querySelectorAll("[data-panel]").forEach(p => p.hidden = p.dataset.panel !== tab);
+  $("#notSent").style.display = tab === "send" ? "none" : "flex";
   document.querySelectorAll(".tab").forEach(b => b.setAttribute("aria-selected", b.dataset.tab === tab ? "true" : "false"));
   try { sessionStorage.setItem(KEY + "-tab", tab); } catch(e){}
 }
@@ -1185,15 +1241,20 @@ function onField(e){
   const el = e.target; const k = el.dataset && el.dataset.k; if (!k) return;
   let v = el.type === "checkbox" ? el.checked : el.value;
   if (el.type === "radio" && !el.checked) return;
-  setPath(k, v); save(); renderAll();
+  setPath(k, v); S.touched[k] = true; save(); renderAll();
 }
 document.addEventListener("input", onField);
 document.addEventListener("change", e => { if (e.target.type === "radio" || e.target.type === "checkbox" || e.target.tagName === "SELECT") onField(e); });
+document.addEventListener("click", e => {
+  const el = e.target; if (el.type === "radio" && el.dataset.k && !S.touched[el.dataset.k]){ S.touched[el.dataset.k] = true; save(); renderSend(); }
+});
 document.addEventListener("click", async e => {
   const t = e.target.closest("button"); if (!t) return;
   if (t.dataset.tab){ show(t.dataset.tab); return; }
-  if (t.dataset.applyfl){ S.tl.firstLook = t.dataset.applyfl; save(); hydrate(); renderAll(); return; }
-  if (t.dataset.usecer){ S.tl.ceremony = t.dataset.usecer; save(); hydrate(); renderAll(); return; }
+  if (t.dataset.applyfl){ S.tl.firstLook = t.dataset.applyfl; S.touched["tl.firstLook"] = true; save(); hydrate(); renderAll(); return; }
+  if (t.dataset.okq){ S.touched[t.dataset.okq] = true; save(); renderAll(); return; }
+  if (t.dataset.fixq){ const x = KEYQ.find(o => o.k === t.dataset.fixq); show("timeline"); const el = x.id ? document.getElementById(x.id) : document.querySelector('input[name="' + x.name + '"]:checked'); if (el){ el.scrollIntoView({block:"center"}); el.focus({preventScroll:true}); } return; }
+  if (t.dataset.usecer){ S.tl.ceremony = t.dataset.usecer; S.touched["tl.ceremony"] = true; save(); hydrate(); renderAll(); return; }
   if (t.dataset.go){ show(t.dataset.go); window.scrollTo({top:0}); return; }
   if (t.dataset.hide){ S.fam.hidden.push(t.dataset.hide); save(); renderAll(); return; }
   if (t.dataset.unhide){ S.fam.hidden = S.fam.hidden.filter(k => k !== t.dataset.unhide); save(); renderAll(); return; }
@@ -1220,24 +1281,28 @@ function copyText(txt, ok, fallback){
 
 /* ===== PDF ===== */
 let downloads = null, inClaude = false;
+// The PDF font can't draw emojis, so leave them out instead of printing symbols.
+const pdfSafe = s => Array.from(String(s ?? "").normalize("NFC")).map(c => /[\n\x20-\x7E\u00A0-\u00FF\u2013\u2014\u2018\u2019\u201C\u201D\u2022\u2026]/.test(c) ? c : c.normalize("NFD").replace(/[^\x20-\x7E]/g, "")).join("").replace(/ {2,}(?=\S)/g, m => m.length > 2 ? "  " : m).trim();
 async function makePdf(){
   if (!window.jspdf || (inClaude && !downloads)) return;
   const { jsPDF } = window.jspdf;
   const doc = new jsPDF({unit:"pt", format:"letter"});
   const W = doc.internal.pageSize.getWidth(), H = doc.internal.pageSize.getHeight(), M = 54; let y = M;
   const need = h => { if (y + h > H - M){ doc.addPage(); y = M; } };
-  const text = (s, size, style, color, indent) => { doc.setFont("helvetica", style || "normal"); doc.setFontSize(size); doc.setTextColor(...(color || [30,35,33])); const ls = doc.splitTextToSize(String(s), W - 2*M - (indent||0)); ls.forEach(l => { need(size*1.35); doc.text(l, M + (indent||0), y); y += size*1.35; }); };
+  const text = (s, size, style, color, indent) => { doc.setFont("helvetica", style || "normal"); doc.setFontSize(size); doc.setTextColor(...(color || [30,35,33])); const ls = doc.splitTextToSize(pdfSafe(s), W - 2*M - (indent||0)); ls.forEach(l => { need(size*1.35); doc.text(l, M + (indent||0), y); y += size*1.35; }); };
   const gap = n => y += n;
+  const un = unanswered();
   const L = light(); const T = buildTimeline(S.tl, L); const fam = famGroups().filter(g => !S.fam.hidden.includes(g.key));
   text((STUDIO.name.trim() || "Wedding planning kit").toUpperCase(), 9, "bold", [163,95,23]); gap(4);
   text(S.basics.a || S.basics.b ? nameA() + " & " + nameB() : "Our wedding plan", 24, "bold"); gap(2);
   text((S.basics.date ? prettyDate(S.basics.date) : "Date not set") + "  ·  " + L.place.label, 11, "normal", [90,100,95]);
   text("Coverage " + fmt(T.covStart) + " – " + fmt(T.covEnd) + " (" + T.pkg + " hrs)  ·  First look: " + (T.FL ? "yes" : "no") + (L.sunset != null ? "  ·  Sunset " + fmt(L.sunset) : ""), 11, "normal", [90,100,95]);
+  if (un.length){ gap(8); text("Not answered yet, so these are the planner's guesses: " + un.map(x => x.q + " (" + x.v() + ")").join("; ") + ".", 10, "bold", [155,58,40]); }
   gap(14); text("Timeline", 15, "bold"); gap(4);
   T.items.forEach(i => {
     need(16); const after = i.start >= T.covEnd && i.kind !== "end";
     doc.setFont("courier","normal"); doc.setFontSize(10); doc.setTextColor(after ? 150 : 30, after ? 150 : 35, after ? 150 : 33); doc.text(fmt(i.start), M, y);
-    doc.setFont("helvetica", "bold"); doc.setFontSize(10.5); doc.text(i.title + (i.len ? "  (" + dur(i.len) + ")" : "") + (after ? "  · after coverage" : ""), M + 70, y); y += 14;
+    doc.setFont("helvetica", "bold"); doc.setFontSize(10.5); doc.text(doc.splitTextToSize(pdfSafe(i.title + (i.len ? "  (" + dur(i.len) + ")" : "") + (after ? "  · after coverage" : "")), W - 2*M - 70), M + 70, y); y += 14;
     if (i.tip) text(i.tip, 9, "normal", [110,118,114], 70);
     gap(3);
   });
@@ -1247,7 +1312,7 @@ async function makePdf(){
   if (S.fam.wrangler.trim()) text("Family wrangler: " + S.fam.wrangler.trim(), 10, "normal", [90,100,95]);
   let sec = null, n = 0;
   fam.forEach(g => { if (g.sec !== sec){ sec = g.sec; gap(6); text(sec.toUpperCase(), 8.5, "bold", [90,100,95]); } n++; text(n + ".  " + g.title + (g.who ? "  —  " + g.who : ""), 10.5); if (g.note) text(g.note, 9, "italic", [44,90,81], 18); });
-  const fname = "wedding-plan" + (S.basics.a || S.basics.b ? "-" + (nameA() + "-" + nameB()).toLowerCase().replace(/[^a-z0-9]+/g,"-") : "") + ".pdf";
+  const fname = "wedding-plan" + (S.basics.a || S.basics.b ? "-" + (nameA() + "-" + nameB()).normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase().replace(/[^a-z0-9]+/g,"-") : "") + ".pdf";
   try {
     if (inClaude) await downloads.save({filename: fname, data: doc.output("arraybuffer")});
     else doc.save(fname);
